@@ -1,12 +1,42 @@
 <script setup>
 import { computed } from 'vue'
 import { Link, usePage } from '@inertiajs/vue3'
-import { Mail } from 'lucide-vue-next'
+import { Mail, Share2 } from 'lucide-vue-next'
+import { simpleIconSvgUrl } from '../utils/simpleIconCdn.js'
 
 const page = usePage()
 const year = computed(() => new Date().getFullYear())
 const footer = computed(() => page.props.footer ?? {})
 const contactEmail = 'Creafynest@gmail.com'
+const socialIconSlugs = {
+  facebook: 'facebook',
+  github: 'github',
+  instagram: 'instagram',
+  linkedin: 'linkedin',
+  pinterest: 'pinterest',
+  reddit: 'reddit',
+  snapchat: 'snapchat',
+  tiktok: 'tiktok',
+  threads: 'threads',
+  twitter: 'x',
+  wechat: 'wechat',
+  whatsapp: 'whatsapp',
+  x: 'x',
+  youtube: 'youtube',
+}
+
+const socialLinks = computed(() =>
+  (footer.value.socials ?? [])
+    .filter((social) => social?.label && social?.href)
+    .map((social) => {
+      const key = String(social.label).trim().toLowerCase().replace(/^@/, '')
+
+      return {
+        ...social,
+        iconUrl: socialIconSlugs[key] ? simpleIconSvgUrl(socialIconSlugs[key]) : '',
+      }
+    }),
+)
 
 const serviceColumns = computed(() => {
   const columns = footer.value.columns ?? []
@@ -65,6 +95,32 @@ const serviceColumns = computed(() => {
             <Mail class="h-4 w-4" stroke-width="1.6" aria-hidden="true" />
             {{ contactEmail }}
           </a>
+          <div v-if="socialLinks.length" class="mt-5">
+            <p class="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+              {{ footer.connect_heading || 'Connect with us' }}
+            </p>
+            <ul class="flex flex-wrap gap-2">
+              <li v-for="social in socialLinks" :key="social.label + social.href">
+                <a
+                  :href="social.href"
+                  :aria-label="social.label"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                >
+                  <img
+                    v-if="social.iconUrl"
+                    :src="social.iconUrl"
+                    alt=""
+                    aria-hidden="true"
+                    class="h-4 w-4 brightness-0 invert"
+                    loading="lazy"
+                  >
+                  <Share2 v-else class="h-4 w-4" aria-hidden="true" />
+                </a>
+              </li>
+            </ul>
+          </div>
         </div>
       </div>
 

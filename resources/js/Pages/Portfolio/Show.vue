@@ -1,8 +1,8 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Link } from '@inertiajs/vue3'
 import DOMPurify from 'dompurify'
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, FolderOpen, Maximize2, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Maximize2, X } from 'lucide-vue-next'
 import Container from '../../Components/Ui/Container.vue'
 import ContentImage from '../../Components/ContentImage.vue'
 
@@ -66,20 +66,12 @@ const storySections = computed(() => {
   return sections.filter((section) => section.text)
 })
 
-const metaRows = computed(() => [
-  { label: 'Client', value: props.project.client_name || '—' },
-  { label: 'Location', value: props.project.location || '—' },
-  { label: 'Industry', value: props.project.industry || '—' },
-])
-
 const servicesList = computed(() => props.project.services?.length ? props.project.services : props.project.tech_stack || [])
-const techCount = computed(() => props.project.tech_stack?.length ?? 0)
 const galleryStartIndex = ref(0)
 const itemsPerPage = 3
 const modalVisual = ref(null)
 
 const galleryVisuals = computed(() => props.project.gallery?.filter(Boolean) ?? [])
-const galleryCount = computed(() => galleryVisuals.value.length)
 
 const visibleGalleryVisuals = computed(() => {
   const list = galleryVisuals.value
@@ -120,6 +112,179 @@ const heroVisual = computed(() => props.project.image_url
   ? { url: props.project.image_url, webp_url: props.project.image_webp_url || '' }
   : galleryVisuals.value[0] || null)
 
+/* ------------------------------------------------------------------ */
+/* Videos                                                              */
+/* ------------------------------------------------------------------ */
+
+const SOCIAL_HOST_RE = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|instagram\.com|tiktok\.com|facebook\.com|fb\.com|fb\.watch|vimeo\.com)$/i
+const VIDEO_FILE_RE = /\.(mp4|webm|ogg|ogv|mov)(?:[?#]|$)/i
+
+/** Uploaded files are stored as relative storage paths; turn them into public URLs. */
+const mediaSrc = (path) => {
+  const value = String(path || '').trim()
+  if (/^(https?:)?\/\//i.test(value) || value.startsWith('/')) {
+    return value
+  }
+  return `/storage/${value}`
+}
+
+/**
+ * Returns an embeddable iframe URL for supported platforms, or '' when the
+ * link is a direct file / an unsupported link.
+ */
+const embedVideoUrl = (rawUrl) => {
+  const raw = String(rawUrl || '').trim()
+
+  if (!raw) {
+    return ''
+  }
+
+  if (/^https?:\/\/(www\.)?(youtube\.com|youtube-nocookie\.com)\/embed\//i.test(raw)) {
+    return raw
+  }
+
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    return '' // relative path (uploaded file)
+  }
+
+  const host = url.hostname.replace(/^www\./, '').toLowerCase()
+
+  // YouTube
+  if (host === 'youtu.be') {
+    const id = url.pathname.split('/').filter(Boolean)[0]
+    return id ? `https://www.youtube.com/embed/${id}` : ''
+  }
+
+  if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+    const id = url.searchParams.get('v')
+    if (id) {
+      return `https://www.youtube.com/embed/${id}`
+    }
+
+    const pathId = url.pathname.match(/^\/(?:shorts|live|embed)\/([^/?#]+)/i)?.[1]
+    if (pathId) {
+      return `https://www.youtube.com/embed/${pathId}`
+    }
+
+    return ''
+  }
+
+  // Instagram: /p/ID, /reel/ID, /reels/ID, /tv/ID, and /username/reel/ID
+  if (host === 'instagram.com' || host === 'm.instagram.com') {
+    if (url.pathname.startsWith('/share/')) {
+      return '' // share links cannot be embedded; the real post URL is needed
+    }
+
+    const post = url.pathname.match(/^\/(?:[^/]+\/)?(p|reels?|tv)\/([^/?#]+)/i)
+    if (post) {
+      const kind = post[1].toLowerCase().startsWith('reel') ? 'reel' : post[1].toLowerCase()
+      return `https://www.instagram.com/${kind}/${post[2]}/embed/`
+    }
+
+    return ''
+  }
+
+  // TikTok (full video URLs only; short links cannot be embedded)
+  if (host === 'tiktok.com' || host === 'm.tiktok.com') {
+    const videoId = url.pathname.match(/\/@[^/]+\/video\/(\d+)/i)?.[1]
+    return videoId ? `https://www.tiktok.com/embed/v2/${videoId}` : ''
+  }
+
+  // Facebook
+  if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'fb.com' || host === 'fb.watch' || host.endsWith('.facebook.com')) {
+    const isVideo = host === 'fb.watch'
+      || url.searchParams.has('v')
+      || /\/(?:videos?|reel|share\/[vr])\//i.test(url.pathname)
+      || /\/watch\/?$/i.test(url.pathname)
+
+    return isVideo
+      ? `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.toString())}&show_text=false`
+      : ''
+  }
+
+  // Vimeo
+  if (host === 'vimeo.com') {
+    const id = url.pathname.match(/^\/(\d+)/)?.[1]
+    return id ? `https://player.vimeo.com/video/${id}` : ''
+  }
+
+  if (host === 'player.vimeo.com') {
+    return raw
+  }
+
+  // Unknown host: direct video files go to <video>, anything else to an iframe.
+  return VIDEO_FILE_RE.test(url.pathname) ? '' : raw
+}
+
+const isYouTubeEmbed = (embedUrl) => /(^|\/\/)(www\.)?youtube(-nocookie)?\.com\/embed\//i.test(embedUrl)
+
+const autoplayEmbedUrl = (embedUrl) => {
+  if (!embedUrl || !isYouTubeEmbed(embedUrl)) {
+    return embedUrl
+  }
+
+  try {
+    const url = new URL(embedUrl)
+    url.searchParams.set('autoplay', '1')
+    url.searchParams.set('mute', '1')
+    url.searchParams.set('playsinline', '1')
+    url.searchParams.set('enablejsapi', '1')
+    return url.toString()
+  } catch {
+    return embedUrl
+  }
+}
+
+/**
+ * Describe how each stored video should be shown:
+ *  - embed: iframe (YouTube, Instagram, TikTok, Facebook, Vimeo)
+ *  - file:  <video> element (uploaded file or direct video URL)
+ *  - link:  a social link we cannot embed, shown as an "open" button
+ */
+const resolveVideo = (rawUrl) => {
+  const raw = String(rawUrl || '').trim()
+  const embed = embedVideoUrl(raw)
+
+  if (embed) {
+    return {
+      kind: 'embed',
+      raw,
+      src: autoplayEmbedUrl(embed),
+      portrait: /instagram\.com|tiktok\.com/i.test(embed),
+    }
+  }
+
+  let isSocialLink = false
+  try {
+    isSocialLink = SOCIAL_HOST_RE.test(new URL(raw).hostname.replace(/^www\./, ''))
+  } catch {
+    isSocialLink = false
+  }
+
+  if (isSocialLink) {
+    return { kind: 'link', raw, src: raw, portrait: false }
+  }
+
+  return { kind: 'file', raw, src: mediaSrc(raw), portrait: false }
+}
+
+const videoUrls = computed(() => {
+  const urls = Array.isArray(props.project.video_urls) && props.project.video_urls.length
+    ? props.project.video_urls
+    : props.project.video_url
+      ? [props.project.video_url]
+      : []
+
+  return urls.filter(Boolean)
+})
+
+const videoItems = computed(() => videoUrls.value.map(resolveVideo))
+
+/* Play / pause videos as they scroll in and out of view */
+
 const videoPlayers = ref([])
 let videoVisibilityObserver
 
@@ -130,7 +295,12 @@ function setVideoPlayer(element, index) {
 }
 
 function setEmbedPlayback(frame, command) {
-  frame?.contentWindow?.postMessage(JSON.stringify({
+  // Only YouTube understands these postMessage commands.
+  if (!frame || !/youtube(-nocookie)?\.com/i.test(frame.src)) {
+    return
+  }
+
+  frame.contentWindow?.postMessage(JSON.stringify({
     event: 'command',
     func: command,
     args: '',
@@ -154,108 +324,29 @@ function updateVideoPlayback(container, shouldPlay) {
   setEmbedPlayback(frame, shouldPlay ? 'playVideo' : 'pauseVideo')
 }
 
-onMounted(async () => {
-  await nextTick()
+function observeVideos() {
+  videoVisibilityObserver?.disconnect()
 
   videoVisibilityObserver = new IntersectionObserver((entries) => {
     entries.forEach((entry) => updateVideoPlayback(entry.target, entry.isIntersecting))
   }, { threshold: 0.45 })
 
-  videoPlayers.value.forEach((player) => videoVisibilityObserver.observe(player))
+  videoPlayers.value.filter(Boolean).forEach((player) => videoVisibilityObserver.observe(player))
+}
+
+onMounted(async () => {
+  await nextTick()
+  observeVideos()
+})
+
+// Previous / Next case study reuses this component, so re-observe when videos change.
+watch(videoUrls, async () => {
+  videoPlayers.value = []
+  await nextTick()
+  observeVideos()
 })
 
 onBeforeUnmount(() => videoVisibilityObserver?.disconnect())
-
-const embedVideoUrl = (rawUrl) => {
-  const raw = String(rawUrl || '').trim()
-
-  if (!raw) {
-    return ''
-  }
-
-  if (/^https?:\/\/(www\.)?youtube\.com\/embed\//i.test(raw) || /^https?:\/\/(www\.)?youtube-nocookie\.com\/embed\//i.test(raw)) {
-    return raw
-  }
-
-  try {
-    const url = new URL(raw)
-    const host = url.hostname.replace(/^www\./, '').toLowerCase()
-
-    if (host === 'youtu.be') {
-      const id = url.pathname.replace('/', '').trim()
-      return id ? `https://www.youtube.com/embed/${id}` : ''
-    }
-
-    if (host === 'youtube.com' || host === 'm.youtube.com') {
-      const id = url.searchParams.get('v')
-      if (id) {
-        return `https://www.youtube.com/embed/${id}`
-      }
-
-      const shortId = url.pathname.match(/\/shorts\/(.+)/i)?.[1]
-      if (shortId) {
-        return `https://www.youtube.com/embed/${shortId}`
-      }
-
-      const liveId = url.pathname.match(/\/live\/(.+)/i)?.[1]
-      if (liveId) {
-        return `https://www.youtube.com/embed/${liveId}`
-      }
-    }
-  } catch {
-    // Ignore malformed URLs; fall back to the raw value below.
-  }
-
-  if (/\.(mp4|webm|ogg|ogv|mov|avi)(?:[?#]|$)/i.test(raw)) {
-    return ''
-  }
-
-  return raw.includes('youtube.com') || raw.includes('youtu.be')
-    ? raw.replace(/\/watch\?v=/i, '/embed/').replace(/\/shorts\//i, '/embed/').replace(/youtu\.be\//i, 'youtube.com/embed/')
-    : raw
-}
-
-const autoplayEmbedUrl = (rawUrl) => {
-  const embedUrl = embedVideoUrl(rawUrl)
-
-  if (!embedUrl) {
-    return ''
-  }
-
-  try {
-    const url = new URL(embedUrl, window.location.origin)
-
-    if (/(^|\.)youtube(?:-nocookie)?\.com$/i.test(url.hostname)) {
-      url.searchParams.set('autoplay', '1')
-      url.searchParams.set('mute', '1')
-      url.searchParams.set('playsinline', '1')
-      url.searchParams.set('enablejsapi', '1')
-      url.searchParams.set('controls', '0')
-      url.searchParams.set('disablekb', '1')
-    }
-
-    return url.toString()
-  } catch {
-    return embedUrl
-  }
-}
-
-const videoUrls = computed(() => {
-  const urls = Array.isArray(props.project.video_urls) && props.project.video_urls.length
-    ? props.project.video_urls
-    : props.project.video_url
-      ? [props.project.video_url]
-      : []
-
-  return urls.filter(Boolean)
-})
-
-const overviewStats = computed(() => [
-  { label: 'Category', value: props.project.category || 'Case Study' },
-  { label: 'Stack', value: `${techCount.value} tools` },
-  { label: 'Gallery', value: `${galleryCount.value} shots` },
-])
-
 </script>
 
 <template>
@@ -327,7 +418,6 @@ const overviewStats = computed(() => [
                   <p class="text-xs font-extrabold uppercase tracking-[0.14em] text-slate-950 dark:text-white">Services</p>
                   <p class="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{{ servicesList.join(', ') }}</p>
                 </div>
-
               </div>
               <div v-if="heroVisual" class="relative mx-auto w-full max-w-xl pt-4">
                 <div class="overflow-hidden rounded-xl border-[7px] border-slate-100 bg-slate-950 shadow-[0_24px_50px_-22px_rgba(15,23,42,0.6)] ring-1 ring-slate-300 dark:border-[#342524] dark:ring-[#57403d]">
@@ -384,32 +474,56 @@ const overviewStats = computed(() => [
               </div>
             </div>
 
-            <section v-if="videoUrls.length || galleryVisuals.length" class="space-y-6 border-t border-slate-200 pt-8 dark:border-[#43302e]" aria-label="Project media">
-              <div v-if="videoUrls.length" class="space-y-4">
+            <section v-if="videoItems.length || galleryVisuals.length" class="space-y-6 border-t border-slate-200 pt-8 dark:border-[#43302e]" aria-label="Project media">
+              <div v-if="videoItems.length" class="space-y-4">
                 <div
-                  v-for="(videoUrl, index) in videoUrls"
-                  :key="`${videoUrl}-${index}`"
+                  v-for="(video, index) in videoItems"
+                  :key="`${video.raw}-${index}`"
                   :ref="(element) => setVideoPlayer(element, index)"
-                  class="overflow-hidden rounded-[24px] border border-slate-200 bg-slate-950 shadow-[0_28px_60px_-38px_rgba(76,29,149,0.6)]"
+                  class="mx-auto rounded-[24px] border border-slate-200 bg-slate-950 shadow-[0_28px_60px_-38px_rgba(76,29,149,0.6)]"
+                  :class="video.kind === 'file' ? 'w-fit max-w-full' : video.portrait ? 'max-w-[400px] overflow-hidden' : 'w-full overflow-hidden'"
                 >
-                  <div class="aspect-video w-full overflow-hidden">
+                  <!-- Embedded platform video (YouTube, Instagram, TikTok, Facebook, Vimeo) -->
+                  <div
+                    v-if="video.kind === 'embed'"
+                    class="w-full overflow-hidden"
+                    :class="video.portrait ? 'aspect-[9/16]' : 'aspect-video'"
+                  >
                     <iframe
-                      v-if="embedVideoUrl(videoUrl)"
-                      :src="autoplayEmbedUrl(videoUrl)"
-                      class="pointer-events-none h-full w-full"
+                      :src="video.src"
+                      class="h-full w-full"
                       :title="`Project video ${index + 1}`"
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                       allowfullscreen
+                      loading="lazy"
                       referrerpolicy="strict-origin-when-cross-origin"
                     />
+                  </div>
+
+                  <!-- Uploaded file or direct video URL -->
+                  <div v-else-if="video.kind === 'file'" class="max-w-full overflow-x-auto">
                     <video
-                      v-else
-                      :src="videoUrl"
-                      class="h-full w-full object-cover"
-                      autoplay
+                      :src="video.src"
+                      class="block"
+                      controls
                       muted
                       playsinline
+                      preload="metadata"
                     />
+                  </div>
+
+                  <!-- Social link that cannot be embedded -->
+                  <div v-else class="flex aspect-video w-full flex-col items-center justify-center gap-3 p-6 text-center">
+                    <p class="text-sm text-slate-300">This video can’t be shown here.</p>
+                    <a
+                      :href="video.src"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
+                    >
+                      Watch on original site
+                      <ExternalLink class="h-4 w-4" aria-hidden="true" />
+                    </a>
                   </div>
                 </div>
               </div>

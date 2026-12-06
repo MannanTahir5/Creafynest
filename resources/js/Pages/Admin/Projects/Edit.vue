@@ -255,17 +255,17 @@ function selectGalleryMedia(event) {
         </div>
       </div>
 
-      <!-- Video URLs (YouTube, Vimeo, or external MP4) -->
+      <!-- Video URLs (YouTube, Vimeo, Instagram, TikTok, Facebook, or external video) -->
       <div>
-        <label for="edit-project-video-urls" class="block text-sm font-medium text-slate-700">Video URLs (YouTube, Vimeo, or cloud video links)</label>
+        <label for="edit-project-video-urls" class="block text-sm font-medium text-slate-700">Video URLs</label>
         <textarea
           id="edit-project-video-urls"
           v-model="form.video_urls"
           rows="2"
           class="form-input font-mono text-xs"
-          placeholder="https://www.youtube.com/watch?v=... or https://vimeo.com/... (one URL per line)"
+          placeholder="YouTube, Instagram post/reel, TikTok, Facebook video, or direct video URL (one per line)"
         />
-        <p class="mt-1 text-xs text-slate-500">Paste YouTube, Vimeo, or direct video links (one per line). Ideal for high-definition and long videos.</p>
+        <p class="mt-1 text-xs text-slate-500">Paste one video or public post link per line. Instagram links must be posts/reels, TikTok links must be full video URLs, and Facebook links must point to a video.</p>
         <p v-if="form.errors.video_urls" class="mt-1 text-xs text-rose-600" role="alert">{{ form.errors.video_urls }}</p>
       </div>
 
